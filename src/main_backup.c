@@ -35,6 +35,7 @@ typedef enum {
     PAGE_RECORDS,
     PAGE_SETTINGS,
     PAGE_ADD_APPLICATION,
+    PAGE_EDIT_APPLICATION,
     PAGE_DATABASE_ERROR
 } Page;
 
@@ -52,6 +53,8 @@ static int recordSelected = 0;
 
 /* Add Application form draft (not saved until Save is selected). */
 static HomebrewApp draftApp;
+static HomebrewApp originalApp;
+static int editingApplication = 0;
 static int formSelected = 0;
 static const int FORM_ITEM_COUNT = 6;
 static char formMessage[96] = "";
@@ -270,9 +273,25 @@ static int readImeText(
 
 static void beginAddApplication(void) {
     memset(&draftApp, 0, sizeof(draftApp));
+    memset(&originalApp, 0, sizeof(originalApp));
+    editingApplication = 0;
     formSelected = 0;
     formMessage[0] = '\0';
     currentPage = PAGE_ADD_APPLICATION;
+}
+
+static void beginEditApplication(void) {
+    const HomebrewApp *app = databaseGetApp(appSelected);
+    if (app == NULL) {
+        return;
+    }
+
+    originalApp = *app;
+    draftApp = *app;
+    editingApplication = 1;
+    formSelected = 0;
+    formMessage[0] = '\0';
+    currentPage = PAGE_EDIT_APPLICATION;
 }
 
 static void editDraftField(void) {
@@ -309,6 +328,27 @@ static int saveDraftApplication(void) {
         snprintf(formMessage, sizeof(formMessage),
                  "Application name is required.");
         return -1;
+    }
+
+    if (editingApplication) {
+        draftApp.id = originalApp.id;
+
+        if (databaseUpdateApp(originalApp.id, &draftApp) != 0) {
+            snprintf(formMessage, sizeof(formMessage),
+                     "Could not update application.");
+            return -1;
+        }
+
+        if (databaseSave() != 0) {
+            databaseUpdateApp(originalApp.id, &originalApp);
+            databaseSave();
+            snprintf(formMessage, sizeof(formMessage),
+                     "Could not save changes. Please try again.");
+            return -1;
+        }
+
+        formMessage[0] = '\0';
+        return 0;
     }
 
     int newId = databaseAddApp(&draftApp);
@@ -383,7 +423,7 @@ static void drawFooter(vita2d_pgf *font) {
     drawText(
         font, 330, 530,
         COLOR_WHITE, 0.75f,
-        "O: Select"
+        currentPage == PAGE_APP_DETAIL ? "O: Edit" : "O: Select"
     );
 
     drawText(
@@ -544,9 +584,12 @@ static void drawAppDetail(vita2d_pgf *font) {
 }
 
 static void drawAddApplication(vita2d_pgf *font) {
-    drawHeader(font, "ADD APPLICATION");
+    drawHeader(font, editingApplication ?
+               "EDIT APPLICATION" : "ADD APPLICATION");
 
     drawText(font, 45, 145, COLOR_MUTED, 0.85f,
+             editingApplication ?
+             "EDIT APPLICATION INFORMATION" :
              "APPLICATION INFORMATION");
 
     const char *labels[4] = {
@@ -590,7 +633,7 @@ static void drawAddApplication(vita2d_pgf *font) {
 
     drawText(font, 65, buttonY + 30,
              formSelected == 4 ? COLOR_GREEN : COLOR_WHITE,
-             0.9f, "Save Application");
+             0.9f, editingApplication ? "Save Changes" : "Save Application");
     drawText(font, 515, buttonY + 30, COLOR_WHITE,
              0.9f, "Cancel");
 
@@ -729,6 +772,7 @@ static void drawScreen(vita2d_pgf *font) {
             drawSettings(font);
             break;
         case PAGE_ADD_APPLICATION:
+        case PAGE_EDIT_APPLICATION:
             drawAddApplication(font);
             break;
         case PAGE_DATABASE_ERROR:
@@ -795,7 +839,15 @@ static void handleInput(unsigned int pressed) {
         if (pressed & SCE_CTRL_CROSS) {
             currentPage = PAGE_HOME;
         }
-    } else if (currentPage == PAGE_ADD_APPLICATION) {
+    } else if (currentPage == PAGE_APP_DETAIL) {
+        if (pressed & SCE_CTRL_CIRCLE) {
+            beginEditApplication();
+        }
+        if (pressed & SCE_CTRL_CROSS) {
+            currentPage = PAGE_APPLICATIONS;
+        }
+    } else if (currentPage == PAGE_ADD_APPLICATION ||
+               currentPage == PAGE_EDIT_APPLICATION) {
         if (pressed & SCE_CTRL_UP) {
             formSelected = (formSelected + FORM_ITEM_COUNT - 1) %
                           FORM_ITEM_COUNT;
@@ -810,15 +862,18 @@ static void handleInput(unsigned int pressed) {
                 editDraftField();
             } else if (formSelected == 4) {
                 if (saveDraftApplication() == 0) {
-                    currentPage = PAGE_APPLICATIONS;
+                    currentPage = editingApplication ?
+                                 PAGE_APP_DETAIL : PAGE_APPLICATIONS;
                 }
             } else {
-                currentPage = PAGE_HOME;
+                currentPage = editingApplication ?
+                                 PAGE_APP_DETAIL : PAGE_HOME;
             }
         }
 
         if (pressed & SCE_CTRL_CROSS) {
-            currentPage = PAGE_HOME;
+            currentPage = editingApplication ?
+                             PAGE_APP_DETAIL : PAGE_HOME;
         }
     } else if (currentPage == PAGE_RECORDS) {
         int count = getRecordCount();
