@@ -33,10 +33,12 @@ typedef enum {
     PAGE_APPLICATIONS,
     PAGE_APP_DETAIL,
     PAGE_RECORDS,
+    PAGE_RECORD_DETAIL,
     PAGE_SETTINGS,
     PAGE_ADD_APPLICATION,
     PAGE_EDIT_APPLICATION,
     PAGE_DELETE_CONFIRM,
+    PAGE_ADD_RECORD,
     PAGE_DATABASE_ERROR
 } Page;
 
@@ -63,8 +65,21 @@ static char formMessage[96] = "";
 static int deleteConfirmSelected = 0;
 static char deleteMessage[96] = "";
 
+static CompatibilityRecord draftRecord;
+static int recordFormSelected = 0;
+static int recordAppIndex = 0;
+static int recordStatusIndex = 0;
+static char recordFormMessage[96] = "";
+static const char *recordStatuses[] = {
+    "Compatible", "Playable", "Working",
+    "Not Tested", "Incompatible", "Unknown"
+};
+#define RECORD_STATUS_COUNT 6
+#define RECORD_FORM_ITEM_COUNT 6
+
 /* Database initialization status */
 static int databaseReady = 0;
+static const char *getApplicationNameById(int appId);
 
 /* ------------------------------------------------------------------------- */
 /* Helpers                                                                   */
@@ -403,7 +418,7 @@ static void drawHeader(vita2d_pgf *font, const char *subtitle) {
     drawText(
         font, 825, 48,
         COLOR_ACCENT, 0.9f,
-        "v0.5.0"
+        "v0.4.0"
     );
 
     vita2d_draw_rectangle(
@@ -697,6 +712,127 @@ static void drawAddApplication(vita2d_pgf *font) {
     drawFooter(font);
 }
 
+static void beginAddCompatibilityRecord(void) {
+    if (getAppCount() <= 0) {
+        snprintf(recordFormMessage, sizeof(recordFormMessage),
+                 "Add an application first.");
+        return;
+    }
+
+    memset(&draftRecord, 0, sizeof(draftRecord));
+    recordAppIndex = appSelected;
+    if (recordAppIndex >= getAppCount()) recordAppIndex = 0;
+    recordStatusIndex = 3; /* Not Tested */
+    snprintf(draftRecord.status, sizeof(draftRecord.status),
+             "%s", recordStatuses[recordStatusIndex]);
+    recordFormSelected = 0;
+    recordFormMessage[0] = '\0';
+    currentPage = PAGE_ADD_RECORD;
+}
+
+static void editCompatibilityRecordField(void) {
+    int result = -1;
+    if (recordFormSelected == 1) {
+        result = readImeText(u"Firmware Version",
+                             draftRecord.firmware,
+                             sizeof(draftRecord.firmware));
+    } else if (recordFormSelected == 3) {
+        result = readImeText(u"Compatibility Notes",
+                             draftRecord.notes,
+                             sizeof(draftRecord.notes));
+    }
+    if (result == 0) recordFormMessage[0] = '\0';
+}
+
+static int saveCompatibilityRecord(void) {
+    int appCount = getAppCount();
+    if (appCount <= 0 || recordAppIndex < 0 ||
+        recordAppIndex >= appCount) {
+        snprintf(recordFormMessage, sizeof(recordFormMessage),
+                 "Please select a valid application.");
+        return -1;
+    }
+
+    const HomebrewApp *app = databaseGetApp(recordAppIndex);
+    if (app == NULL) {
+        snprintf(recordFormMessage, sizeof(recordFormMessage),
+                 "Selected application was not found.");
+        return -1;
+    }
+
+    draftRecord.app_id = app->id;
+    snprintf(draftRecord.status, sizeof(draftRecord.status),
+             "%s", recordStatuses[recordStatusIndex]);
+
+    int newId = databaseAddRecord(&draftRecord);
+    if (newId < 0) {
+        snprintf(recordFormMessage, sizeof(recordFormMessage),
+                 "Could not add compatibility record.");
+        return -1;
+    }
+
+    if (databaseSave() != 0) {
+        databaseDeleteRecord(newId);
+        databaseSave();
+        snprintf(recordFormMessage, sizeof(recordFormMessage),
+                 "Could not save database.");
+        return -1;
+    }
+
+    int savedCount = getRecordCount();
+    recordSelected = savedCount > 0 ? savedCount - 1 : 0;
+    recordFormMessage[0] = '\0';
+    return 0;
+}
+
+static void drawAddCompatibilityRecord(vita2d_pgf *font) {
+    drawHeader(font, "ADD COMPATIBILITY RECORD");
+    drawText(font, 45, 145, COLOR_MUTED, 0.85f,
+             "COMPATIBILITY TEST INFORMATION");
+
+    const HomebrewApp *app = databaseGetApp(recordAppIndex);
+    const char *appName = app ? app->name : "(No application)";
+    const char *labels[4] = {
+        "Application", "Firmware", "Status", "Notes"
+    };
+    const char *values[4] = {
+        appName,
+        draftRecord.firmware[0] ? draftRecord.firmware : "(Press O to enter)",
+        recordStatuses[recordStatusIndex],
+        draftRecord.notes[0] ? draftRecord.notes : "(Press O to enter)"
+    };
+
+    for (int i = 0; i < 4; i++) {
+        int y = 165 + i * 61;
+        unsigned int bg = (i == recordFormSelected) ?
+                          COLOR_SELECTED : COLOR_PANEL;
+        vita2d_draw_rectangle(40, y, 880, 50, bg);
+        if (i == recordFormSelected)
+            vita2d_draw_rectangle(40, y, 5, 50, COLOR_ACCENT);
+        drawText(font, 65, y + 20, COLOR_MUTED, 0.75f, labels[i]);
+        drawText(font, 300, y + 31, COLOR_WHITE, 0.82f, values[i]);
+        if (i == 0 || i == 2)
+            drawText(font, 860, y + 31, COLOR_ACCENT, 0.8f, "< >");
+    }
+
+    int by = 420;
+    vita2d_draw_rectangle(40, by, 430, 48,
+        recordFormSelected == 4 ? COLOR_SELECTED : COLOR_PANEL);
+    vita2d_draw_rectangle(490, by, 430, 48,
+        recordFormSelected == 5 ? COLOR_SELECTED : COLOR_PANEL);
+    if (recordFormSelected == 4)
+        vita2d_draw_rectangle(40, by, 5, 48, COLOR_GREEN);
+    if (recordFormSelected == 5)
+        vita2d_draw_rectangle(490, by, 5, 48, COLOR_ACCENT);
+    drawText(font, 65, by + 30, COLOR_WHITE, 0.9f, "Save Record");
+    drawText(font, 515, by + 30, COLOR_WHITE, 0.9f, "Cancel");
+
+    drawText(font, 45, 485, COLOR_YELLOW, 0.72f,
+             recordFormMessage[0] ? recordFormMessage :
+             "Left/Right: change Application or Status");
+    drawFooter(font);
+}
+
 static void drawRecords(vita2d_pgf *font) {
     drawHeader(font, "COMPATIBILITY RECORDS");
 
@@ -714,6 +850,8 @@ static void drawRecords(vita2d_pgf *font) {
             COLOR_YELLOW, 0.9f,
             "No compatibility records in the database yet."
         );
+        drawText(font, 45, 270, COLOR_MUTED, 0.8f,
+                 "Press Triangle to add a record.");
         drawFooter(font);
         return;
     }
@@ -747,7 +885,7 @@ static void drawRecords(vita2d_pgf *font) {
         }
 
         char appName[DB_TEXT_SIZE];
-        snprintf(appName, sizeof(appName), "Application ID: %d", record->app_id);
+        snprintf(appName, sizeof(appName), "%s", getApplicationNameById(record->app_id));
 
         drawText(font, 65, y + 30, COLOR_WHITE, 0.9f, appName);
         drawText(font, 65, y + 57, COLOR_MUTED, 0.75f, record->firmware);
@@ -757,6 +895,85 @@ static void drawRecords(vita2d_pgf *font) {
             getStatusColor(record->status), 0.8f,
             record->status
         );
+    }
+
+    drawText(font, 45, 490, COLOR_MUTED, 0.7f,
+             "O: View Details   Triangle: Add Record");
+    drawFooter(font);
+}
+
+
+static const char *getApplicationNameById(int appId) {
+    int count = getAppCount();
+
+    for (int i = 0; i < count; i++) {
+        const HomebrewApp *app = databaseGetApp(i);
+        if (app != NULL && app->id == appId) {
+            return app->name;
+        }
+    }
+
+    return "Unknown Application";
+}
+
+static void drawRecordDetail(vita2d_pgf *font) {
+    drawHeader(font, "COMPATIBILITY RECORD DETAILS");
+
+    const CompatibilityRecord *record =
+        databaseGetRecord(recordSelected);
+
+    if (record == NULL) {
+        drawText(font, 45, 190, COLOR_YELLOW, 0.9f,
+                 "This compatibility record is unavailable.");
+        drawText(font, 45, 235, COLOR_MUTED, 0.8f,
+                 "Press X to return to the records list.");
+        drawFooter(font);
+        return;
+    }
+
+    drawText(font, 45, 145, COLOR_MUTED, 0.82f, "APPLICATION");
+    drawText(font, 45, 183, COLOR_WHITE, 1.0f,
+             getApplicationNameById(record->app_id));
+
+    char idText[64];
+    snprintf(idText, sizeof(idText), "Record ID: %d", record->id);
+    drawText(font, 700, 183, COLOR_MUTED, 0.72f, idText);
+
+    drawText(font, 45, 235, COLOR_MUTED, 0.82f, "FIRMWARE");
+    drawText(font, 45, 270, COLOR_WHITE, 0.9f,
+             record->firmware[0] ? record->firmware : "Not specified");
+
+    drawText(font, 490, 235, COLOR_MUTED, 0.82f, "COMPATIBILITY");
+    drawText(font, 490, 270, getStatusColor(record->status), 0.9f,
+             record->status[0] ? record->status : "Unknown");
+
+    drawText(font, 45, 325, COLOR_MUTED, 0.82f, "NOTES");
+
+    if (record->notes[0] == '\0') {
+        drawText(font, 45, 365, COLOR_MUTED, 0.82f,
+                 "No notes were added to this record.");
+    } else {
+        /* Display notes in short lines to fit the Vita screen. */
+        const char *notes = record->notes;
+        int y = 365;
+        char line[96];
+        while (*notes != '\0' && y <= 465) {
+            size_t n = 0;
+            while (notes[n] != '\0' && notes[n] != '\n' &&
+                   n < sizeof(line) - 1) {
+                line[n] = notes[n];
+                n++;
+            }
+            line[n] = '\0';
+            drawText(font, 45, (float)y, COLOR_WHITE, 0.78f, line);
+            notes += n;
+            if (*notes == '\n') notes++;
+            y += 25;
+        }
+        if (*notes != '\0') {
+            drawText(font, 45, 490, COLOR_YELLOW, 0.7f,
+                     "Notes truncated on screen.");
+        }
     }
 
     drawFooter(font);
@@ -818,6 +1035,9 @@ static void drawScreen(vita2d_pgf *font) {
         case PAGE_RECORDS:
             drawRecords(font);
             break;
+        case PAGE_RECORD_DETAIL:
+            drawRecordDetail(font);
+            break;
         case PAGE_SETTINGS:
             drawSettings(font);
             break;
@@ -827,6 +1047,9 @@ static void drawScreen(vita2d_pgf *font) {
             break;
         case PAGE_DELETE_CONFIRM:
             drawDeleteConfirmation(font);
+            break;
+        case PAGE_ADD_RECORD:
+            drawAddCompatibilityRecord(font);
             break;
         case PAGE_DATABASE_ERROR:
             drawDatabaseError(font);
@@ -1000,6 +1223,48 @@ static void handleInput(unsigned int pressed) {
             currentPage = editingApplication ?
                              PAGE_APP_DETAIL : PAGE_HOME;
         }
+    } else if (currentPage == PAGE_ADD_RECORD) {
+        if (pressed & SCE_CTRL_UP) {
+            recordFormSelected = (recordFormSelected +
+                RECORD_FORM_ITEM_COUNT - 1) % RECORD_FORM_ITEM_COUNT;
+        }
+        if (pressed & SCE_CTRL_DOWN) {
+            recordFormSelected = (recordFormSelected + 1) %
+                                 RECORD_FORM_ITEM_COUNT;
+        }
+        if (recordFormSelected == 0 &&
+            (pressed & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT))) {
+            int count = getAppCount();
+            if (count > 0) {
+                if (pressed & SCE_CTRL_LEFT)
+                    recordAppIndex = (recordAppIndex + count - 1) % count;
+                else
+                    recordAppIndex = (recordAppIndex + 1) % count;
+            }
+        } else if (recordFormSelected == 2 &&
+                   (pressed & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT))) {
+            if (pressed & SCE_CTRL_LEFT)
+                recordStatusIndex = (recordStatusIndex +
+                    RECORD_STATUS_COUNT - 1) % RECORD_STATUS_COUNT;
+            else
+                recordStatusIndex = (recordStatusIndex + 1) %
+                                    RECORD_STATUS_COUNT;
+        }
+        if (pressed & SCE_CTRL_CIRCLE) {
+            if (recordFormSelected == 1 || recordFormSelected == 3) {
+                editCompatibilityRecordField();
+            } else if (recordFormSelected == 4) {
+                if (saveCompatibilityRecord() == 0)
+                    currentPage = PAGE_RECORDS;
+            } else if (recordFormSelected == 5) {
+                recordFormMessage[0] = '\0';
+                currentPage = PAGE_RECORDS;
+            }
+        }
+        if (pressed & SCE_CTRL_CROSS) {
+            recordFormMessage[0] = '\0';
+            currentPage = PAGE_RECORDS;
+        }
     } else if (currentPage == PAGE_RECORDS) {
         int count = getRecordCount();
 
@@ -1011,8 +1276,20 @@ static void handleInput(unsigned int pressed) {
             recordSelected = (recordSelected + 1) % count;
         }
 
+        if (count > 0 && (pressed & SCE_CTRL_CIRCLE)) {
+            currentPage = PAGE_RECORD_DETAIL;
+        }
+
+        if (pressed & SCE_CTRL_TRIANGLE) {
+            beginAddCompatibilityRecord();
+        }
+
         if (pressed & SCE_CTRL_CROSS) {
             currentPage = PAGE_HOME;
+        }
+    } else if (currentPage == PAGE_RECORD_DETAIL) {
+        if (pressed & SCE_CTRL_CROSS) {
+            currentPage = PAGE_RECORDS;
         }
     } else {
         if (pressed & SCE_CTRL_CROSS) {

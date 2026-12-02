@@ -6,5 +6,5 @@ C_DEFINES =
 
 C_INCLUDES = -IC:\Projects\VitaCompanion\deps\jansson-vita\include
 
-C_FLAGS =  -Wl,-q -Wall
+C_FLAGS =  -Wl,-q -Wall -Wl,-q,--defsym=__sce_headroom=0x10000
 

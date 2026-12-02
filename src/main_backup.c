@@ -36,6 +36,8 @@ typedef enum {
     PAGE_SETTINGS,
     PAGE_ADD_APPLICATION,
     PAGE_EDIT_APPLICATION,
+    PAGE_DELETE_CONFIRM,
+    PAGE_ADD_RECORD,
     PAGE_DATABASE_ERROR
 } Page;
 
@@ -58,6 +60,21 @@ static int editingApplication = 0;
 static int formSelected = 0;
 static const int FORM_ITEM_COUNT = 6;
 static char formMessage[96] = "";
+
+static int deleteConfirmSelected = 0;
+static char deleteMessage[96] = "";
+
+static CompatibilityRecord draftRecord;
+static int recordFormSelected = 0;
+static int recordAppIndex = 0;
+static int recordStatusIndex = 0;
+static char recordFormMessage[96] = "";
+static const char *recordStatuses[] = {
+    "Compatible", "Playable", "Working",
+    "Not Tested", "Incompatible", "Unknown"
+};
+#define RECORD_STATUS_COUNT 6
+#define RECORD_FORM_ITEM_COUNT 6
 
 /* Database initialization status */
 static int databaseReady = 0;
@@ -580,6 +597,52 @@ static void drawAppDetail(vita2d_pgf *font) {
         compatibility
     );
 
+    drawText(
+        font, 45, 445, COLOR_MUTED, 0.75f,
+        "O: Edit Application    Triangle: Delete Application"
+    );
+
+    drawFooter(font);
+}
+
+static void drawDeleteConfirmation(vita2d_pgf *font) {
+    drawHeader(font, "DELETE APPLICATION");
+
+    const HomebrewApp *app = databaseGetApp(appSelected);
+    if (app == NULL) {
+        drawText(font, 45, 180, COLOR_RED, 0.9f,
+                 "Unable to find selected application.");
+        drawFooter(font);
+        return;
+    }
+
+    drawText(font, 45, 165, COLOR_WHITE, 0.95f,
+             "Are you sure you want to delete this application?");
+    drawText(font, 65, 220, COLOR_YELLOW, 1.0f, app->name);
+    drawText(font, 45, 275, COLOR_MUTED, 0.8f,
+             "The app and its linked compatibility records will be removed.");
+
+    unsigned int confirmBg = deleteConfirmSelected == 0 ?
+                             COLOR_SELECTED : COLOR_PANEL;
+    unsigned int cancelBg = deleteConfirmSelected == 1 ?
+                            COLOR_SELECTED : COLOR_PANEL;
+
+    vita2d_draw_rectangle(40, 350, 430, 55, confirmBg);
+    vita2d_draw_rectangle(490, 350, 430, 55, cancelBg);
+
+    if (deleteConfirmSelected == 0) {
+        vita2d_draw_rectangle(40, 350, 5, 55, COLOR_RED);
+    } else {
+        vita2d_draw_rectangle(490, 350, 5, 55, COLOR_ACCENT);
+    }
+
+    drawText(font, 65, 382, COLOR_WHITE, 0.9f, "Confirm Delete");
+    drawText(font, 515, 382, COLOR_WHITE, 0.9f, "Cancel");
+
+    if (deleteMessage[0] != '\0') {
+        drawText(font, 45, 435, COLOR_RED, 0.75f, deleteMessage);
+    }
+
     drawFooter(font);
 }
 
@@ -647,6 +710,127 @@ static void drawAddApplication(vita2d_pgf *font) {
     drawFooter(font);
 }
 
+static void beginAddCompatibilityRecord(void) {
+    if (getAppCount() <= 0) {
+        snprintf(recordFormMessage, sizeof(recordFormMessage),
+                 "Add an application first.");
+        return;
+    }
+
+    memset(&draftRecord, 0, sizeof(draftRecord));
+    recordAppIndex = appSelected;
+    if (recordAppIndex >= getAppCount()) recordAppIndex = 0;
+    recordStatusIndex = 3; /* Not Tested */
+    snprintf(draftRecord.status, sizeof(draftRecord.status),
+             "%s", recordStatuses[recordStatusIndex]);
+    recordFormSelected = 0;
+    recordFormMessage[0] = '\0';
+    currentPage = PAGE_ADD_RECORD;
+}
+
+static void editCompatibilityRecordField(void) {
+    int result = -1;
+    if (recordFormSelected == 1) {
+        result = readImeText(u"Firmware Version",
+                             draftRecord.firmware,
+                             sizeof(draftRecord.firmware));
+    } else if (recordFormSelected == 3) {
+        result = readImeText(u"Compatibility Notes",
+                             draftRecord.notes,
+                             sizeof(draftRecord.notes));
+    }
+    if (result == 0) recordFormMessage[0] = '\0';
+}
+
+static int saveCompatibilityRecord(void) {
+    int appCount = getAppCount();
+    if (appCount <= 0 || recordAppIndex < 0 ||
+        recordAppIndex >= appCount) {
+        snprintf(recordFormMessage, sizeof(recordFormMessage),
+                 "Please select a valid application.");
+        return -1;
+    }
+
+    const HomebrewApp *app = databaseGetApp(recordAppIndex);
+    if (app == NULL) {
+        snprintf(recordFormMessage, sizeof(recordFormMessage),
+                 "Selected application was not found.");
+        return -1;
+    }
+
+    draftRecord.app_id = app->id;
+    snprintf(draftRecord.status, sizeof(draftRecord.status),
+             "%s", recordStatuses[recordStatusIndex]);
+
+    int newId = databaseAddRecord(&draftRecord);
+    if (newId < 0) {
+        snprintf(recordFormMessage, sizeof(recordFormMessage),
+                 "Could not add compatibility record.");
+        return -1;
+    }
+
+    if (databaseSave() != 0) {
+        databaseDeleteRecord(newId);
+        databaseSave();
+        snprintf(recordFormMessage, sizeof(recordFormMessage),
+                 "Could not save database.");
+        return -1;
+    }
+
+    int savedCount = getRecordCount();
+    recordSelected = savedCount > 0 ? savedCount - 1 : 0;
+    recordFormMessage[0] = '\0';
+    return 0;
+}
+
+static void drawAddCompatibilityRecord(vita2d_pgf *font) {
+    drawHeader(font, "ADD COMPATIBILITY RECORD");
+    drawText(font, 45, 145, COLOR_MUTED, 0.85f,
+             "COMPATIBILITY TEST INFORMATION");
+
+    const HomebrewApp *app = databaseGetApp(recordAppIndex);
+    const char *appName = app ? app->name : "(No application)";
+    const char *labels[4] = {
+        "Application", "Firmware", "Status", "Notes"
+    };
+    const char *values[4] = {
+        appName,
+        draftRecord.firmware[0] ? draftRecord.firmware : "(Press O to enter)",
+        recordStatuses[recordStatusIndex],
+        draftRecord.notes[0] ? draftRecord.notes : "(Press O to enter)"
+    };
+
+    for (int i = 0; i < 4; i++) {
+        int y = 165 + i * 61;
+        unsigned int bg = (i == recordFormSelected) ?
+                          COLOR_SELECTED : COLOR_PANEL;
+        vita2d_draw_rectangle(40, y, 880, 50, bg);
+        if (i == recordFormSelected)
+            vita2d_draw_rectangle(40, y, 5, 50, COLOR_ACCENT);
+        drawText(font, 65, y + 20, COLOR_MUTED, 0.75f, labels[i]);
+        drawText(font, 300, y + 31, COLOR_WHITE, 0.82f, values[i]);
+        if (i == 0 || i == 2)
+            drawText(font, 860, y + 31, COLOR_ACCENT, 0.8f, "< >");
+    }
+
+    int by = 420;
+    vita2d_draw_rectangle(40, by, 430, 48,
+        recordFormSelected == 4 ? COLOR_SELECTED : COLOR_PANEL);
+    vita2d_draw_rectangle(490, by, 430, 48,
+        recordFormSelected == 5 ? COLOR_SELECTED : COLOR_PANEL);
+    if (recordFormSelected == 4)
+        vita2d_draw_rectangle(40, by, 5, 48, COLOR_GREEN);
+    if (recordFormSelected == 5)
+        vita2d_draw_rectangle(490, by, 5, 48, COLOR_ACCENT);
+    drawText(font, 65, by + 30, COLOR_WHITE, 0.9f, "Save Record");
+    drawText(font, 515, by + 30, COLOR_WHITE, 0.9f, "Cancel");
+
+    drawText(font, 45, 485, COLOR_YELLOW, 0.72f,
+             recordFormMessage[0] ? recordFormMessage :
+             "Left/Right: change Application or Status");
+    drawFooter(font);
+}
+
 static void drawRecords(vita2d_pgf *font) {
     drawHeader(font, "COMPATIBILITY RECORDS");
 
@@ -664,6 +848,8 @@ static void drawRecords(vita2d_pgf *font) {
             COLOR_YELLOW, 0.9f,
             "No compatibility records in the database yet."
         );
+        drawText(font, 45, 270, COLOR_MUTED, 0.8f,
+                 "Press Triangle to add a record.");
         drawFooter(font);
         return;
     }
@@ -709,6 +895,8 @@ static void drawRecords(vita2d_pgf *font) {
         );
     }
 
+    drawText(font, 45, 490, COLOR_MUTED, 0.7f,
+             "Triangle: Add Compatibility Record");
     drawFooter(font);
 }
 
@@ -775,6 +963,12 @@ static void drawScreen(vita2d_pgf *font) {
         case PAGE_EDIT_APPLICATION:
             drawAddApplication(font);
             break;
+        case PAGE_DELETE_CONFIRM:
+            drawDeleteConfirmation(font);
+            break;
+        case PAGE_ADD_RECORD:
+            drawAddCompatibilityRecord(font);
+            break;
         case PAGE_DATABASE_ERROR:
             drawDatabaseError(font);
             break;
@@ -782,6 +976,55 @@ static void drawScreen(vita2d_pgf *font) {
 
     vita2d_end_drawing();
     vita2d_swap_buffers();
+}
+
+/* Delete the selected application and persist the database. */
+static void deleteSelectedApplication(void) {
+    const HomebrewApp *app = databaseGetApp(appSelected);
+    if (app == NULL) {
+        snprintf(deleteMessage, sizeof(deleteMessage),
+                 "Selected application could not be found.");
+        return;
+    }
+
+    int appId = app->id;
+
+    /* Remove compatibility records linked to this application first. */
+    int recordCount = getRecordCount();
+    for (int i = recordCount - 1; i >= 0; i--) {
+        const CompatibilityRecord *record = databaseGetRecord(i);
+        if (record != NULL && record->app_id == appId) {
+            int recordId = record->id;
+            if (databaseDeleteRecord(recordId) != 0) {
+                snprintf(deleteMessage, sizeof(deleteMessage),
+                         "Could not remove linked compatibility records.");
+                return;
+            }
+        }
+    }
+
+    if (databaseDeleteApp(appId) != 0) {
+        snprintf(deleteMessage, sizeof(deleteMessage),
+                 "Could not delete application.");
+        return;
+    }
+
+    if (databaseSave() != 0) {
+        snprintf(deleteMessage, sizeof(deleteMessage),
+                 "Deleted in memory, but save failed.");
+        currentPage = PAGE_APPLICATIONS;
+        return;
+    }
+
+    int remaining = getAppCount();
+    if (remaining <= 0) {
+        appSelected = 0;
+    } else if (appSelected >= remaining) {
+        appSelected = remaining - 1;
+    }
+
+    deleteMessage[0] = '\0';
+    currentPage = PAGE_APPLICATIONS;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -843,8 +1086,31 @@ static void handleInput(unsigned int pressed) {
         if (pressed & SCE_CTRL_CIRCLE) {
             beginEditApplication();
         }
+        if (pressed & SCE_CTRL_TRIANGLE) {
+            deleteConfirmSelected = 1; /* Start on Cancel for safety. */
+            deleteMessage[0] = '\0';
+            currentPage = PAGE_DELETE_CONFIRM;
+        }
         if (pressed & SCE_CTRL_CROSS) {
             currentPage = PAGE_APPLICATIONS;
+        }
+    } else if (currentPage == PAGE_DELETE_CONFIRM) {
+        if (pressed & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_UP | SCE_CTRL_DOWN)) {
+            deleteConfirmSelected = 1 - deleteConfirmSelected;
+        }
+
+        if (pressed & SCE_CTRL_CIRCLE) {
+            if (deleteConfirmSelected == 0) {
+                deleteSelectedApplication();
+            } else {
+                deleteMessage[0] = '\0';
+                currentPage = PAGE_APP_DETAIL;
+            }
+        }
+
+        if (pressed & SCE_CTRL_CROSS) {
+            deleteMessage[0] = '\0';
+            currentPage = PAGE_APP_DETAIL;
         }
     } else if (currentPage == PAGE_ADD_APPLICATION ||
                currentPage == PAGE_EDIT_APPLICATION) {
@@ -875,6 +1141,48 @@ static void handleInput(unsigned int pressed) {
             currentPage = editingApplication ?
                              PAGE_APP_DETAIL : PAGE_HOME;
         }
+    } else if (currentPage == PAGE_ADD_RECORD) {
+        if (pressed & SCE_CTRL_UP) {
+            recordFormSelected = (recordFormSelected +
+                RECORD_FORM_ITEM_COUNT - 1) % RECORD_FORM_ITEM_COUNT;
+        }
+        if (pressed & SCE_CTRL_DOWN) {
+            recordFormSelected = (recordFormSelected + 1) %
+                                 RECORD_FORM_ITEM_COUNT;
+        }
+        if (recordFormSelected == 0 &&
+            (pressed & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT))) {
+            int count = getAppCount();
+            if (count > 0) {
+                if (pressed & SCE_CTRL_LEFT)
+                    recordAppIndex = (recordAppIndex + count - 1) % count;
+                else
+                    recordAppIndex = (recordAppIndex + 1) % count;
+            }
+        } else if (recordFormSelected == 2 &&
+                   (pressed & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT))) {
+            if (pressed & SCE_CTRL_LEFT)
+                recordStatusIndex = (recordStatusIndex +
+                    RECORD_STATUS_COUNT - 1) % RECORD_STATUS_COUNT;
+            else
+                recordStatusIndex = (recordStatusIndex + 1) %
+                                    RECORD_STATUS_COUNT;
+        }
+        if (pressed & SCE_CTRL_CIRCLE) {
+            if (recordFormSelected == 1 || recordFormSelected == 3) {
+                editCompatibilityRecordField();
+            } else if (recordFormSelected == 4) {
+                if (saveCompatibilityRecord() == 0)
+                    currentPage = PAGE_RECORDS;
+            } else if (recordFormSelected == 5) {
+                recordFormMessage[0] = '\0';
+                currentPage = PAGE_RECORDS;
+            }
+        }
+        if (pressed & SCE_CTRL_CROSS) {
+            recordFormMessage[0] = '\0';
+            currentPage = PAGE_RECORDS;
+        }
     } else if (currentPage == PAGE_RECORDS) {
         int count = getRecordCount();
 
@@ -884,6 +1192,10 @@ static void handleInput(unsigned int pressed) {
 
         if (count > 0 && (pressed & SCE_CTRL_DOWN)) {
             recordSelected = (recordSelected + 1) % count;
+        }
+
+        if (pressed & SCE_CTRL_TRIANGLE) {
+            beginAddCompatibilityRecord();
         }
 
         if (pressed & SCE_CTRL_CROSS) {
