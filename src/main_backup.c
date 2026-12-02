@@ -34,6 +34,7 @@ typedef enum {
     PAGE_APP_DETAIL,
     PAGE_RECORDS,
     PAGE_SETTINGS,
+    PAGE_ADD_APPLICATION,
     PAGE_DATABASE_ERROR
 } Page;
 
@@ -48,6 +49,12 @@ static Page currentPage = PAGE_HOME;
 static int homeSelected = 0;
 static int appSelected = 0;
 static int recordSelected = 0;
+
+/* Add Application form draft (not saved until Save is selected). */
+static HomebrewApp draftApp;
+static int formSelected = 0;
+static const int FORM_ITEM_COUNT = 6;
+static char formMessage[96] = "";
 
 /* Database initialization status */
 static int databaseReady = 0;
@@ -160,8 +167,6 @@ static int readImeText(
         return -1;
     }
 
-    output[0] = '\0';
-
     SceWChar16 input[SCE_IME_DIALOG_MAX_TEXT_LENGTH + 1] = {0};
     SceImeDialogParam param;
 
@@ -261,76 +266,75 @@ static int readImeText(
 }
 
 /* ------------------------------------------------------------------------- */
-/* Create App Function                                                                      */
-/* ------------------------------------------------------------------------- */
+/* Add Application form */
 
-static int addApplicationFromIme(void) {
-    HomebrewApp app;
-    memset(&app, 0, sizeof(app));
+static void beginAddApplication(void) {
+    memset(&draftApp, 0, sizeof(draftApp));
+    formSelected = 0;
+    formMessage[0] = '\0';
+    currentPage = PAGE_ADD_APPLICATION;
+}
 
-    int result;
+static void editDraftField(void) {
+    int result = -1;
 
-    /* Application name is required. */
-    result = readImeText(
-        u"Application Name",
-        app.name,
-        sizeof(app.name)
-    );
+    switch (formSelected) {
+        case 0:
+            result = readImeText(u"Application Name",
+                                 draftApp.name, sizeof(draftApp.name));
+            break;
+        case 1:
+            result = readImeText(u"Application Version",
+                                 draftApp.version, sizeof(draftApp.version));
+            break;
+        case 2:
+            result = readImeText(u"Developer",
+                                 draftApp.developer, sizeof(draftApp.developer));
+            break;
+        case 3:
+            result = readImeText(u"Category",
+                                 draftApp.category, sizeof(draftApp.category));
+            break;
+        default:
+            return;
+    }
 
-    if (result != 0 || app.name[0] == '\0') {
+    if (result == 0) {
+        formMessage[0] = '\0';
+    }
+}
+
+static int saveDraftApplication(void) {
+    if (draftApp.name[0] == '\0') {
+        snprintf(formMessage, sizeof(formMessage),
+                 "Application name is required.");
         return -1;
     }
 
-    result = readImeText(
-        u"Application Version",
-        app.version,
-        sizeof(app.version)
-    );
-
-    if (result != 0) {
-        return -1;
-    }
-
-    result = readImeText(
-        u"Developer",
-        app.developer,
-        sizeof(app.developer)
-    );
-
-    if (result != 0) {
-        return -1;
-    }
-
-    result = readImeText(
-        u"Category",
-        app.category,
-        sizeof(app.category)
-    );
-
-    if (result != 0) {
-        return -1;
-    }
-
-    /* Add the application to the database. */
-    int newId = databaseAddApp(&app);
-
+    int newId = databaseAddApp(&draftApp);
     if (newId < 0) {
+        snprintf(formMessage, sizeof(formMessage),
+                 "Could not add application to database.");
         return -1;
     }
 
-    /* Save the database JSON file. */
     if (databaseSave() != 0) {
         databaseDeleteApp(newId);
         databaseSave();
+        snprintf(formMessage, sizeof(formMessage),
+                 "Could not save database. Please try again.");
         return -1;
     }
 
-    appSelected = getAppCount() - 1;
+    int count = getAppCount();
+    if (count > 0) {
+        appSelected = count - 1;
+    }
 
+    formMessage[0] = '\0';
     return 0;
 }
 
-/* ------------------------------------------------------------------------- */
 /* Header and footer                                                         */
 /* ------------------------------------------------------------------------- */
 
@@ -539,6 +543,67 @@ static void drawAppDetail(vita2d_pgf *font) {
     drawFooter(font);
 }
 
+static void drawAddApplication(vita2d_pgf *font) {
+    drawHeader(font, "ADD APPLICATION");
+
+    drawText(font, 45, 145, COLOR_MUTED, 0.85f,
+             "APPLICATION INFORMATION");
+
+    const char *labels[4] = {
+        "Name", "Version", "Developer", "Category"
+    };
+    const char *values[4] = {
+        draftApp.name, draftApp.version,
+        draftApp.developer, draftApp.category
+    };
+
+    for (int i = 0; i < 4; i++) {
+        int y = 165 + i * 61;
+        unsigned int bg = (i == formSelected) ?
+                          COLOR_SELECTED : COLOR_PANEL;
+
+        vita2d_draw_rectangle(40, y, 880, 50, bg);
+        if (i == formSelected) {
+            vita2d_draw_rectangle(40, y, 5, 50, COLOR_ACCENT);
+        }
+
+        drawText(font, 65, y + 20, COLOR_MUTED, 0.75f, labels[i]);
+
+        const char *value = values[i][0] ? values[i] : "(Press O to enter)";
+        drawText(font, 300, y + 31, COLOR_WHITE, 0.85f, value);
+    }
+
+    int buttonY = 420;
+    unsigned int saveBg = (formSelected == 4) ?
+                          COLOR_SELECTED : COLOR_PANEL;
+    unsigned int cancelBg = (formSelected == 5) ?
+                            COLOR_SELECTED : COLOR_PANEL;
+
+    vita2d_draw_rectangle(40, buttonY, 430, 48, saveBg);
+    vita2d_draw_rectangle(490, buttonY, 430, 48, cancelBg);
+
+    if (formSelected == 4) {
+        vita2d_draw_rectangle(40, buttonY, 5, 48, COLOR_GREEN);
+    } else if (formSelected == 5) {
+        vita2d_draw_rectangle(490, buttonY, 5, 48, COLOR_ACCENT);
+    }
+
+    drawText(font, 65, buttonY + 30,
+             formSelected == 4 ? COLOR_GREEN : COLOR_WHITE,
+             0.9f, "Save Application");
+    drawText(font, 515, buttonY + 30, COLOR_WHITE,
+             0.9f, "Cancel");
+
+    if (formMessage[0] != '\0') {
+        drawText(font, 45, 490, COLOR_YELLOW, 0.75f, formMessage);
+    } else {
+        drawText(font, 45, 490, COLOR_MUTED, 0.7f,
+                 "Name is required. Other fields are optional.");
+    }
+
+    drawFooter(font);
+}
+
 static void drawRecords(vita2d_pgf *font) {
     drawHeader(font, "COMPATIBILITY RECORDS");
 
@@ -663,6 +728,9 @@ static void drawScreen(vita2d_pgf *font) {
         case PAGE_SETTINGS:
             drawSettings(font);
             break;
+        case PAGE_ADD_APPLICATION:
+            drawAddApplication(font);
+            break;
         case PAGE_DATABASE_ERROR:
             drawDatabaseError(font);
             break;
@@ -695,9 +763,7 @@ static void handleInput(unsigned int pressed) {
                     break;
 
                 case 1:
-                    if (addApplicationFromIme() == 0) {
-                        currentPage = PAGE_APPLICATIONS;
-                    }
+                    beginAddApplication();
                     break;
 
                 case 2:
@@ -723,6 +789,31 @@ static void handleInput(unsigned int pressed) {
         if (pressed & SCE_CTRL_CIRCLE) {
             if (count > 0) {
                 currentPage = PAGE_APP_DETAIL;
+            }
+        }
+
+        if (pressed & SCE_CTRL_CROSS) {
+            currentPage = PAGE_HOME;
+        }
+    } else if (currentPage == PAGE_ADD_APPLICATION) {
+        if (pressed & SCE_CTRL_UP) {
+            formSelected = (formSelected + FORM_ITEM_COUNT - 1) %
+                          FORM_ITEM_COUNT;
+        }
+
+        if (pressed & SCE_CTRL_DOWN) {
+            formSelected = (formSelected + 1) % FORM_ITEM_COUNT;
+        }
+
+        if (pressed & SCE_CTRL_CIRCLE) {
+            if (formSelected <= 3) {
+                editDraftField();
+            } else if (formSelected == 4) {
+                if (saveDraftApplication() == 0) {
+                    currentPage = PAGE_APPLICATIONS;
+                }
+            } else {
+                currentPage = PAGE_HOME;
             }
         }
 
