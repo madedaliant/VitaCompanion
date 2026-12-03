@@ -1,6 +1,7 @@
 # MuppetNoob's VitaCompanion
 ## What's This?
-This is my very first piece of PS Vita homebrew app named VitaCompanion. This is a simple utility app that allows you to write and read some app names and their compatibility. I know, it's boring stuffs, take it as a "baby's first step". I made this app for a college assignment, I don't want to make _something super boring and generic_ thus PS Vita homebrew thing it is! That'll catch some attention :P
+This is my very first piece of PS Vita homebrew app named VitaCompanion. This is a simple utility app that allows you to write and read some app names and their compatibility.\
+I know, it's boring stuffs, take it as a "baby's first step". I made this app for a college assignment, I don't want to make _something super boring and generic_ thus PS Vita homebrew thing it is! That'll catch some attention :P
 
 ## Features and Things and Stuffs
 - Applications List
