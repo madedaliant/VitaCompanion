@@ -47,7 +47,7 @@ static const char *homeMenu[HOME_COUNT] = {
     "Applications",
     "Add Application",
     "Compatibility Records",
-    "Settings"
+    "About"
 };
 
 static Page currentPage = PAGE_HOME;
@@ -425,7 +425,7 @@ static void drawHeader(vita2d_pgf *font, const char *subtitle) {
     drawText(
         font, 825, 48,
         COLOR_ACCENT, 0.9f,
-        "v0.4.0"
+        "v1.0.0"
     );
 
     vita2d_draw_rectangle(
@@ -435,29 +435,23 @@ static void drawHeader(vita2d_pgf *font, const char *subtitle) {
 }
 
 static void drawFooter(vita2d_pgf *font) {
-    vita2d_draw_rectangle(
-        0, 505, SCREEN_WIDTH, 39,
-        COLOR_PANEL
-    );
+    const char *actionHint = "O: Select";
 
-    drawText(
-        font, 40, 530,
-        COLOR_MUTED, 0.75f,
-        "DPAD: Navigate"
-    );
+    if (currentPage == PAGE_APP_DETAIL) {
+        actionHint = "O: Edit   △: Delete";
+    } else if (currentPage == PAGE_RECORDS) {
+        actionHint = "O: View   △: Add";
+    } else if (currentPage == PAGE_RECORD_DETAIL) {
+        actionHint = "O: Edit   △: Delete";
+    } else if (currentPage == PAGE_DELETE_RECORD_CONFIRM) {
+        actionHint = "Left/Right: Choose   O: Confirm";
+    }
 
-    drawText(
-        font, 330, 530,
-        COLOR_WHITE, 0.75f,
-        currentPage == PAGE_APP_DETAIL ? "O: Edit" :
-        currentPage == PAGE_RECORD_DETAIL ? "O: Edit / Triangle: Delete" : "O: Select"
-    );
+    vita2d_draw_rectangle(0, 505, SCREEN_WIDTH, 39, COLOR_PANEL);
 
-    drawText(
-        font, 490, 530,
-        COLOR_WHITE, 0.75f,
-        "X: Back"
-    );
+    drawText(font, 35, 530, COLOR_MUTED, 0.72f, "DPAD: Navigate");
+    drawText(font, 300, 530, COLOR_WHITE, 0.72f, actionHint);
+    drawText(font, 825, 530, COLOR_WHITE, 0.72f, "X: Back");
 }
 
 /* ------------------------------------------------------------------------- */
@@ -465,7 +459,7 @@ static void drawFooter(vita2d_pgf *font) {
 /* ------------------------------------------------------------------------- */
 
 static void drawHome(vita2d_pgf *font) {
-    drawHeader(font, "HOMEBREW COMPATIBILITY MANAGER");
+    drawHeader(font, "HOMEBREW COMPATIBILITY RECORDER");
 
     drawText(
         font, 45, 145,
@@ -605,11 +599,6 @@ static void drawAppDetail(vita2d_pgf *font) {
         font, 300, 370,
         getStatusColor(compatibility), 0.85f,
         compatibility
-    );
-
-    drawText(
-        font, 45, 445, COLOR_MUTED, 0.75f,
-        "O: Edit Application    Triangle: Delete Application"
     );
 
     drawFooter(font);
@@ -979,8 +968,6 @@ static void drawRecords(vita2d_pgf *font) {
         );
     }
 
-    drawText(font, 45, 490, COLOR_MUTED, 0.7f,
-             "O: View Details   Triangle: Add Record");
     drawFooter(font);
 }
 
@@ -1039,7 +1026,7 @@ static void drawRecordDetail(vita2d_pgf *font) {
         const char *notes = record->notes;
         int y = 365;
         char line[96];
-        while (*notes != '\0' && y <= 465) {
+        while (*notes != '\0' && y <= 440) {
             size_t n = 0;
             while (notes[n] != '\0' && notes[n] != '\n' &&
                    n < sizeof(line) - 1) {
@@ -1053,7 +1040,7 @@ static void drawRecordDetail(vita2d_pgf *font) {
             y += 25;
         }
         if (*notes != '\0') {
-            drawText(font, 45, 490, COLOR_YELLOW, 0.7f,
+            drawText(font, 45, 465, COLOR_YELLOW, 0.7f,
                      "Notes truncated on screen.");
         }
     }
@@ -1062,12 +1049,12 @@ static void drawRecordDetail(vita2d_pgf *font) {
 }
 
 static void drawSettings(vita2d_pgf *font) {
-    drawHeader(font, "APPLICATION SETTINGS");
+    drawHeader(font, "ABOUT VITACOMPANION");
 
-    drawText(font, 45, 165, COLOR_WHITE, 1.0f, "VitaCompanion Settings");
-    drawText(font, 45, 220, COLOR_MUTED, 0.85f, "Application Version: 0.4.0");
-    drawText(font, 45, 260, COLOR_MUTED, 0.85f, "Platform: PlayStation Vita");
-    drawText(font, 45, 300, COLOR_MUTED, 0.85f, "Database: JSON (local storage)");
+    drawText(font, 45, 165, COLOR_WHITE, 1.0f, "VitaCompanion Information:");
+    drawText(font, 45, 220, COLOR_MUTED, 0.85f, "Application Version: 1.0.0");
+    drawText(font, 45, 260, COLOR_MUTED, 0.85f, "Database: JSON (local storage)");
+    drawText(font, 45, 300, COLOR_MUTED, 0.85f, "Created by: Made 'MuppetNoob' Daliant");
 
     drawFooter(font);
 }
@@ -1177,6 +1164,13 @@ static void drawDeleteRecordConfirmation(vita2d_pgf *font) {
                         COLOR_SELECTED : COLOR_PANEL;
     vita2d_draw_rectangle(40, 360, 430, 55, yesBg);
     vita2d_draw_rectangle(490, 360, 430, 55, noBg);
+
+    if (recordDeleteConfirmSelected == 0) {
+        vita2d_draw_rectangle(40, 360, 5, 55, COLOR_RED);
+    } else {
+        vita2d_draw_rectangle(490, 360, 5, 55, COLOR_ACCENT);
+    }
+
     drawText(font, 65, 392, COLOR_WHITE, 0.9f, "Confirm Delete");
     drawText(font, 515, 392, COLOR_WHITE, 0.9f, "Cancel");
     if (recordDeleteMessage[0])
