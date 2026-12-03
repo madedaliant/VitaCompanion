@@ -12,6 +12,13 @@ I know, it's boring stuffs, take it as a "baby's first step". I made this app fo
 - You still had to input the app data and compatibility result manually
 - The recorded data is stored locally, no online database (yet maybe)
 
+## Installing it!
+- Download the .vpk file from the [release section](https://github.com/madedaliant/VitaCompanion/releases)
+    - Or you can build it yourself! (See instructions below)
+- Transfer it to your PS Vita with [VitaShell](https://github.com/theofficialflow/vitashell)
+- Open the .vpk file from your Vita with VitaShell and install it
+- Done! Now try it out!
+
 ## How to Build it?
 - Get yourself [VitaSDK](https://vitasdk.org/), [CMake](https://cmake.org/), and [MinGW](https://www.mingw-w64.org/) installed
 - Run these commands on your Powershell to make sure it installed correctly:
@@ -29,4 +36,3 @@ cmake --build build
 ## Contributing?
 Feel free to modify and contribute by branching this repo, it's open source!\
 You wanna help or has suggestions for this specific repo? Open an [issue thing](https://github.com/madedaliant/VitaCompanion/issues) and let's have a bit of chit-chat!
-
